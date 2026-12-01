@@ -235,7 +235,9 @@ def vista_de_cursada(cursada_id: int, q: str = None) -> dict:
             equipo = grupo_de.get((estudiante.get('id'), evaluacion['id'])) if grupal else None
 
             for instancia in por_evaluacion.get(evaluacion['id'], []):
-                nota = notas_grupo.get((equipo, instancia['id'])) if grupal else notas.get((estudiante.get('id'), instancia['id']))
+                nota = notas.get((estudiante.get('id'), instancia['id']))
+                if grupal and nota is None:
+                    nota = notas_grupo.get((equipo, instancia['id']))
                 celdas[str(instancia['id'])] = _celda(nota)
 
         alumnos.append({
@@ -300,10 +302,17 @@ def _categoria(evaluacion: dict, instancias: list, grupos: dict, notas: dict, no
 
 
 def _nota_de(instancia_id: int, grupal: bool, equipo: dict, notas: dict, notas_grupo: dict) -> dict:
-    if grupal:
-        return notas_grupo.get((instancia_id, equipo['id'])) if equipo else None
+    """
+    La nota propia del alumno pisa a la del equipo: una instancia grupal puede
+    tener notas por integrante (ajustes individuales) además de la nota grupal.
+    """
+    individual = notas.get(instancia_id)
 
-    return notas.get(instancia_id)
+    if grupal:
+        grupal_nota = notas_grupo.get((instancia_id, equipo['id'])) if equipo else None
+        return individual or grupal_nota
+
+    return individual
 
 
 def _instancia_calificada(instancia: dict, nota: dict) -> dict:

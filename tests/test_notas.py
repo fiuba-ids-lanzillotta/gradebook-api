@@ -313,6 +313,40 @@ def test_calificaciones_grupal_sin_equipo(monkeypatch):
     assert instancia['nota'] is None and instancia['estado'] is None
 
 
+def test_calificaciones_grupal_muestra_nota_individual(monkeypatch):
+    """En una grupal, la nota por estudiante (ajuste individual) pisa a la del equipo."""
+    from gradebook_api.services.notas import calificaciones_de
+
+    monkeypatch.setattr(db, 'obtener_cursada_por_id', lambda cursada_id: {'id': cursada_id})
+    monkeypatch.setattr(db, 'obtener_estudiante_por_id', lambda estudiante_id: {
+        'id': 4, 'nombre': 'Luz', 'apellido': 'Perez', 'padron': '111111',
+    })
+    monkeypatch.setattr(db, 'inscripcion_en_cursada', lambda estudiante_id, cursada_id: {'id': 1})
+    monkeypatch.setattr(db, 'listar_evaluaciones', lambda cursada_id: [
+        {'id': 2, 'nombre': 'TP', 'criterio': 'nota', 'modalidad': 'grupal',
+         'visibilidad': 'habilitado', 'requiere_corrector': True},
+    ])
+    monkeypatch.setattr(db, 'instancias_de_evaluaciones', lambda ids: [
+        {'id': 20, 'evaluacion_id': 2, 'numero': 1, 'nombre': 'Individual'},
+        {'id': 21, 'evaluacion_id': 2, 'numero': 2, 'nombre': 'Grupal'},
+    ])
+    monkeypatch.setattr(db, 'grupos_de_estudiante', lambda estudiante_id: [
+        {'grupo': {'id': 9, 'evaluacion_id': 2, 'nombre': 'Halcones'}},
+    ])
+    monkeypatch.setattr(db, 'notas_de_estudiante', lambda estudiante_id: [
+        {'nota': 6, 'estado': None, 'instancia': {'id': 20}, 'corrector': None},
+        {'nota': 2, 'estado': None, 'instancia': {'id': 21}, 'corrector': None},
+    ])
+    monkeypatch.setattr(db, 'notas_grupo_de_grupos', lambda grupo_ids: [
+        {'grupo_id': 9, 'nota': 10, 'estado': None, 'instancia': {'id': 21}, 'corrector': None},
+    ])
+
+    instancias = calificaciones_de(3, 4)['categorias'][0]['instancias']
+
+    assert instancias[0]['nota'] == 6   # individual
+    assert instancias[1]['nota'] == 2   # la individual pisa a la del equipo (10)
+
+
 def test_mis_calificaciones_elige_la_cursada_vigente(monkeypatch):
     from gradebook_api.services import notas as service
 
