@@ -235,6 +235,7 @@ def test_baja_estudiante(client, permitir_todo, monkeypatch):
     monkeypatch.setattr(db, 'obtener_cursada_vigente', lambda fecha: {'id': 9})
     monkeypatch.setattr(db, 'obtener_inscripcion', lambda cursada_id, est_id: {'id': 55})
     monkeypatch.setattr(db, 'actualizar_estado_inscripcion', lambda *args: 1)
+    monkeypatch.setattr(db, 'buscar_evaluacion_con_creacion_grupos', lambda cursada_id: None)
 
     respuesta = client.post('/gradebook_api/estudiantes/7/baja', headers=_auth(),
                             json={'estado': 'baja', 'motivo': 'no cumplió la regularidad'})

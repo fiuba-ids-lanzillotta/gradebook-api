@@ -227,28 +227,32 @@ def transferir_integrante(grupo_id: int, estudiante_id: int, grupo_destino_id: i
             description='Ese alumno no está en el equipo.',
         ), 404)
 
-    if grupo['owner_id'] == estudiante_id:
-        otros = [miembro for miembro in ids if miembro != estudiante_id]
+    ultimo = len(ids) == 1
 
-        if not otros:
-            raise ValueError(construir_error_api(
-                code=ERROR_CODE_GRUPO_OWNER,
-                message='El equipo no puede quedar sin owner',
-                description='Sumá a otra persona antes de transferir a quien creó el equipo.',
-            ), 409)
+    if ultimo:
+        db.eliminar_grupo(grupo_id)
+    else:
+        if grupo['owner_id'] == estudiante_id:
+            otros = [miembro for miembro in ids if miembro != estudiante_id]
+            db.actualizar_grupo(grupo_id, {'owner_id': min(otros)})
 
-        db.actualizar_grupo(grupo_id, {'owner_id': min(otros)})
+        db.quitar_miembro(grupo_id, estudiante_id)
 
-    db.quitar_miembro(grupo_id, estudiante_id)
     db.agregar_miembro(destino['id'], estudiante_id)
     registro.registrar(
         ACCION_GRUPO_TRANSFERIR,
         f'Transfirió a {_etiqueta_estudiante(estudiante_id)} del equipo "{grupo.get("nombre")}" a "{destino.get("nombre")}"',
-        detalle={'grupo_id': grupo['id'], 'grupo_destino_id': destino['id'], 'estudiante_id': estudiante_id},
+        detalle={'grupo_id': grupo['id'], 'grupo_destino_id': destino['id'],
+                 'estudiante_id': estudiante_id, 'equipo_origen_eliminado': ultimo},
         cursada_id=_cursada_id_del_grupo(grupo),
     )
 
-    return detalle(grupo_id)
+    resultado = detalle(destino['id'] if ultimo else grupo_id)
+
+    if ultimo:
+        resultado['origen_eliminado'] = True
+
+    return resultado
 
 
 def mi_equipo(estudiante_id: int, con_candidatos: bool = False) -> dict:

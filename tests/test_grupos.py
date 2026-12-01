@@ -226,6 +226,62 @@ def test_listar_incluye_requiere_corrector(monkeypatch):
     assert resultado['grupos'][0]['requiere_corrector'] is False
 
 
+def _equipos_para_transferir(monkeypatch, miembros_origen):
+    """Origen id=3 y destino id=4 en la misma evaluación; devuelve las llamadas."""
+    grupos_db = {
+        3: {'id': 3, 'evaluacion_id': 8, 'numero': 1, 'nombre': 'Alfa', 'owner_id': 7, 'tutor_id': None},
+        4: {'id': 4, 'evaluacion_id': 8, 'numero': 2, 'nombre': 'Beta', 'owner_id': 9, 'tutor_id': None},
+    }
+    miembros = {
+        3: [{'grupo_id': 3, 'estudiante_id': miembro, 'estudiantes': {'id': miembro}}
+            for miembro in miembros_origen],
+        4: [{'grupo_id': 4, 'estudiante_id': 9, 'estudiantes': {'id': 9}}],
+    }
+    llamadas = {'borrados': [], 'altas': [], 'quitados': [], 'coronas': []}
+    monkeypatch.setattr(db, 'obtener_grupo', lambda grupo_id: grupos_db[grupo_id])
+    monkeypatch.setattr(db, 'miembros_de_grupos',
+                        lambda ids: [fila for grupo_id in ids for fila in miembros.get(grupo_id, [])])
+    monkeypatch.setattr(db, 'obtener_evaluacion', lambda evaluacion_id: {'id': 8, 'cursada_id': 1})
+    monkeypatch.setattr(db, 'obtener_cursada_por_id', lambda cursada_id: {'id': cursada_id})
+    monkeypatch.setattr(db, 'listar_grupos_de_evaluaciones',
+                        lambda ids: [fila for fila in grupos_db.values()])
+    monkeypatch.setattr(db, 'inscriptos_cursando', lambda cursada_id: [])
+    monkeypatch.setattr(db, 'obtener_estudiante_por_id',
+                        lambda est_id: {'id': est_id, 'nombre': 'N', 'apellido': 'A'})
+    monkeypatch.setattr(db, 'eliminar_grupo', lambda grupo_id: llamadas['borrados'].append(grupo_id))
+    monkeypatch.setattr(db, 'agregar_miembro',
+                        lambda grupo_id, est_id: llamadas['altas'].append((grupo_id, est_id)))
+    monkeypatch.setattr(db, 'quitar_miembro',
+                        lambda grupo_id, est_id: llamadas['quitados'].append((grupo_id, est_id)))
+    monkeypatch.setattr(db, 'actualizar_grupo',
+                        lambda grupo_id, datos: llamadas['coronas'].append(datos))
+    monkeypatch.setattr('gradebook_api.registro.registrar', lambda *args, **kwargs: None)
+    return llamadas
+
+
+def test_transferir_al_ultimo_integrante_borra_el_equipo_origen(monkeypatch):
+    llamadas = _equipos_para_transferir(monkeypatch, miembros_origen=[7])
+
+    resultado = grupos.transferir_integrante(3, 7, 4)
+
+    assert llamadas['borrados'] == [3]
+    assert llamadas['altas'] == [(4, 7)]
+    assert llamadas['quitados'] == []
+    assert resultado['origen_eliminado'] is True
+    assert resultado['id'] == 4
+
+
+def test_transferir_sin_vaciar_no_borra_el_equipo(monkeypatch):
+    llamadas = _equipos_para_transferir(monkeypatch, miembros_origen=[7, 5])
+
+    resultado = grupos.transferir_integrante(3, 5, 4)
+
+    assert llamadas['borrados'] == []
+    assert llamadas['quitados'] == [(3, 5)]
+    assert llamadas['altas'] == [(4, 5)]
+    assert 'origen_eliminado' not in resultado
+
+
 # --- rutas ---
 
 def test_get_grupos_de_cursada_ok(client, permitir_todo, monkeypatch):

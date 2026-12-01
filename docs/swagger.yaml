@@ -313,6 +313,8 @@ paths:
         `cursada_id` (opcional; por defecto la vigente). `estado` ∈
         `abandono` | `baja`. El `motivo` es obligatorio sólo cuando `estado` es `baja`
         (para el resto se ignora). No borra la persona ni la inscripción (baja lógica).
+        Además, saca al alumno del equipo de la evaluación con creación abierta;
+        si es el owner la corona pasa a otro integrante (si es el único, se queda).
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -842,12 +844,17 @@ paths:
     post:
       tags: [grupos]
       summary: Mueve un integrante a otro equipo de la misma evaluación (estudiantes.modificar)
+      description: >
+        Si el alumno es el último integrante del equipo de origen, ese equipo se
+        borra (miembros y notas del equipo caen en cascada) y la respuesta trae
+        `origen_eliminado: true` con el detalle del equipo destino. Si quedan
+        otros, el owner saliente cede la corona como siempre.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: grupoId, in: path, required: true, schema: { type: integer } }
         - { name: estudianteId, in: path, required: true, schema: { type: integer } }
       responses:
-        '200': { description: Equipo de origen actualizado }
+        '200': { description: Equipo de origen actualizado (o el destino si el origen se eliminó) }
         '400': { $ref: '#/components/responses/Error' }
 
   /cursadas/{cursadaId}/evaluaciones:

@@ -1,5 +1,6 @@
 import csv
 import io
+import random
 from datetime import date
 
 from ..constants import (
@@ -7,6 +8,7 @@ from ..constants import (
     ESTADO_INSCRIPCION_DEFAULT,
     ESTADO_INSCRIPCION_CURSANDO,
     ESTADO_INSCRIPCION_BAJA,
+    ESTADOS_BAJA_ABANDONO,
     ERROR_CODE_ESTUDIANTE_NOT_FOUND,
     ERROR_CODE_EMAIL_DUPLICADO,
     ERROR_CODE_PADRON_DUPLICADO,
@@ -247,7 +249,8 @@ def actualizar_estudiante(estudiante_id: int, body: dict) -> dict:
 def cambiar_estado_inscripcion(estudiante_id: int, body: dict) -> dict:
     """
     Cambia el estado de la inscripción del estudiante en la cursada vigente
-    a 'baja' o 'abandono'. `motivo` sólo se guarda para 'baja'.
+    a 'baja' o 'abandono'. `motivo` sólo se guarda para 'baja'. En ambos casos
+    el alumno sale del equipo de la evaluación con creación abierta.
 
     `cursada_id` opcional en el body: opera sobre la inscripción de esa cursada
     en lugar de la vigente.
@@ -271,12 +274,16 @@ def cambiar_estado_inscripcion(estudiante_id: int, body: dict) -> dict:
     db.actualizar_estado_inscripcion(inscripcion['id'], datos['estado'], motivo)
     _invalidar_cache_estudiantes()
 
+    equipo = None
+    if datos['estado'] in ESTADOS_BAJA_ABANDONO:
+        equipo = _sacar_del_equipo_vigente(cursada['id'], estudiante_id)
+
     accion = ACCION_ESTUDIANTE_BAJA if datos['estado'] == ESTADO_INSCRIPCION_BAJA else ACCION_ESTUDIANTE_ABANDONO
     verbo  = 'Dio de baja a' if accion == ACCION_ESTUDIANTE_BAJA else 'Registró el abandono de'
     registro.registrar(
         accion,
         f'{verbo} {_etiqueta_estudiante(estudiante_id)}',
-        detalle={'estudiante_id': estudiante_id, 'estado': datos['estado']},
+        detalle={'estudiante_id': estudiante_id, 'estado': datos['estado'], 'equipo': equipo},
         cursada_id=cursada['id'],
     )
 
@@ -286,6 +293,44 @@ def cambiar_estado_inscripcion(estudiante_id: int, body: dict) -> dict:
         'estado':        datos['estado'],
         'motivo_baja':   motivo,
     }
+
+
+def _sacar_del_equipo_vigente(cursada_id: int, estudiante_id: int):
+    """
+    Al abandonar o darse de baja, el alumno sale del equipo de la evaluación
+    con creación abierta. Si es owner, la corona pasa a otro integrante; si es
+    el único, se queda (el equipo no puede quedar sin owner). Devuelve el
+    equipo del que salió o None.
+    """
+    abierta = db.buscar_evaluacion_con_creacion_grupos(cursada_id)
+
+    if not abierta:
+        return None
+
+    grupos = db.listar_grupos_de_evaluaciones([abierta['id']])
+    miembros = db.miembros_de_grupos([grupo['id'] for grupo in grupos])
+    equipo = next(
+        (grupo for grupo in grupos
+         if any(miembro['estudiante_id'] == estudiante_id and miembro['grupo_id'] == grupo['id']
+                for miembro in miembros)),
+        None,
+    )
+
+    if not equipo:
+        return None
+
+    otros = [miembro['estudiante_id'] for miembro in miembros
+             if miembro['grupo_id'] == equipo['id'] and miembro['estudiante_id'] != estudiante_id]
+
+    if equipo.get('owner_id') == estudiante_id and not otros:
+        return None
+
+    if equipo.get('owner_id') == estudiante_id:
+        db.actualizar_grupo(equipo['id'], {'owner_id': random.choice(otros)})
+
+    db.quitar_miembro(equipo['id'], estudiante_id)
+
+    return {'id': equipo['id'], 'nombre': equipo.get('nombre') or ''}
 
 
 def reactivar_inscripcion(estudiante_id: int, cursada_id=None) -> dict:

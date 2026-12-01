@@ -206,7 +206,7 @@ y diagramas de los flujos en [`docs/flujos.md`](docs/flujos.md).
 | POST | `/estudiantes` | `estudiantes.gestionar` | Crear estudiante e inscribirlo en la cursada del `cursada_id` opcional (la seleccionada en el panel; por defecto la vigente). |
 | POST | `/estudiantes/csv` | `estudiantes.gestionar` | Alta masiva por CSV (export SIU; password = padrón) + inscripción en la cursada del campo `cursada_id` (por defecto la vigente). |
 | GET/PUT | `/estudiantes/{id}` | `estudiantes.leer` / `estudiantes.gestionar` | Ver / editar. |
-| POST | `/estudiantes/{id}/baja` | `estudiantes.gestionar` | Baja lógica / abandono (`{estado, motivo?, cursada_id?}`; `motivo` obligatorio si `baja`; por defecto la cursada vigente). |
+| POST | `/estudiantes/{id}/baja` | `estudiantes.gestionar` | Baja lógica / abandono (`{estado, motivo?, cursada_id?}`; `motivo` obligatorio si `baja`; por defecto la cursada vigente; abandono/baja lo saca del equipo de la evaluación abierta). |
 | POST | `/estudiantes/{id}/reactivacion` | `estudiantes.reactivar` | Reactiva la inscripción (`{cursada_id?}`; por defecto la vigente; solo si está en `baja`). |
 | PUT | `/estudiantes/{id}/permisos` | `permisos.asignar` | Overrides de permisos del estudiante. |
 | GET | `/cursadas` | `cursadas.leer` | Lista cursos/cursadas (filtros `codigo/anio/cuatrimestre` + paginación); expone código, nombre, año, cuatrimestre, fechas y `vigente` (si transcurre hoy). |
@@ -218,7 +218,7 @@ y diagramas de los flujos en [`docs/flujos.md`](docs/flujos.md).
 | PUT | `/grupos/tutores` | `estudiantes.modificar` | Asigna tutores en lote (`{asignaciones: [{grupo_id, tutor_id|null, cotutor_id?}]}`; el tutor es Profesor/Ayudante y el cotutor Colaborador/Ayudante que no tutoree otro equipo de la evaluación). |
 | POST | `/grupos/{id}/integrantes` | `estudiantes.modificar` | Suma un alumno que esté cursando y no integre otro equipo de la evaluación. |
 | DELETE | `/grupos/{id}/integrantes/{estudianteId}` | `estudiantes.modificar` | Echa a un integrante (el equipo no puede quedar sin owner). |
-| POST | `/grupos/{id}/integrantes/{estudianteId}/transferir` | `estudiantes.modificar` | Mueve al alumno a otro equipo de la misma evaluación (`{grupo_destino_id}`). |
+| POST | `/grupos/{id}/integrantes/{estudianteId}/transferir` | `estudiantes.modificar` | Mueve al alumno a otro equipo de la misma evaluación (`{grupo_destino_id}`; si era el último integrante, el equipo origen se borra y devuelve `origen_eliminado`). |
 | GET/POST/PUT | `/me/equipo` | (alumno) | El equipo del alumno en la evaluación con creación habilitada / lo crea (`{nombre, padrones?}`, queda owner) / el owner lo renombra (`{nombre}`). Solo mientras la creación esté abierta. |
 | POST | `/me/equipo/salir` | (alumno) | Deja el equipo; si es owner y hay otros, la corona pasa a otro integrante (no puede quedar sin owner). |
 | POST | `/me/equipo/integrantes` | (alumno) | El owner suma un alumno por padrón (`{padron}`; tiene que estar cursando y no tener equipo). |

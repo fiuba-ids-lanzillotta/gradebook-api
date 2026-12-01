@@ -1020,6 +1020,11 @@ def actualizar_grupo(grupo_id: int, datos: dict) -> dict:
     return filas[0] if filas else {}
 
 
+def eliminar_grupo(grupo_id: int) -> None:
+    """Borra el equipo (miembros y notas_grupo caen por ON DELETE CASCADE)."""
+    cliente.table('grupos').delete().eq('id', grupo_id).execute()
+
+
 def miembros_de_grupos(grupo_ids: list[int]) -> list[dict]:
     """Miembros con los datos del estudiante. Vacío si no hay grupos."""
     if not grupo_ids:

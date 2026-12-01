@@ -169,6 +169,7 @@ def test_listar_estudiantes_anio_faltante():
 
 def test_cambiar_estado_inscripcion_baja(monkeypatch):
     monkeypatch.setattr(db, 'obtener_cursada_vigente', lambda fecha: {'id': 9})
+    monkeypatch.setattr(db, 'buscar_evaluacion_con_creacion_grupos', lambda cursada_id: None)
     monkeypatch.setattr(db, 'obtener_inscripcion', lambda cursada_id, est_id: {'id': 55})
     guardado = {}
     monkeypatch.setattr(db, 'actualizar_estado_inscripcion',
@@ -182,6 +183,7 @@ def test_cambiar_estado_inscripcion_baja(monkeypatch):
 
 def test_cambiar_estado_inscripcion_abandono_sin_motivo(monkeypatch):
     monkeypatch.setattr(db, 'obtener_cursada_vigente', lambda fecha: {'id': 9})
+    monkeypatch.setattr(db, 'buscar_evaluacion_con_creacion_grupos', lambda cursada_id: None)
     monkeypatch.setattr(db, 'obtener_inscripcion', lambda cursada_id, est_id: {'id': 55})
     guardado = {}
     monkeypatch.setattr(db, 'actualizar_estado_inscripcion',
@@ -191,6 +193,70 @@ def test_cambiar_estado_inscripcion_abandono_sin_motivo(monkeypatch):
 
     assert guardado == {'estado': 'abandono', 'motivo': None}
     assert resultado['motivo_baja'] is None
+
+
+def _inscripcion_con_equipo_abierto(monkeypatch, owner_id, miembros):
+    """Vigente + evaluación abierta con un equipo; devuelve las salidas del equipo."""
+    monkeypatch.setattr(db, 'obtener_cursada_vigente', lambda fecha: {'id': 9})
+    monkeypatch.setattr(db, 'obtener_inscripcion', lambda cursada_id, est_id: {'id': 55})
+    monkeypatch.setattr(db, 'actualizar_estado_inscripcion', lambda *args: 1)
+    monkeypatch.setattr(db, 'buscar_evaluacion_con_creacion_grupos',
+                        lambda cursada_id: {'id': 8, 'cursada_id': 9})
+    monkeypatch.setattr(db, 'listar_grupos_de_evaluaciones',
+                        lambda ids: [{'id': 3, 'nombre': 'Alfa', 'owner_id': owner_id}])
+    monkeypatch.setattr(db, 'miembros_de_grupos',
+                        lambda ids: [{'grupo_id': 3, 'estudiante_id': miembro} for miembro in miembros])
+    salidas = {'quitados': [], 'corona': {}}
+    monkeypatch.setattr(db, 'quitar_miembro',
+                        lambda grupo_id, est_id: salidas['quitados'].append(est_id))
+    monkeypatch.setattr(db, 'actualizar_grupo',
+                        lambda grupo_id, datos: salidas['corona'].update(datos))
+    monkeypatch.setattr('gradebook_api.registro.registrar', lambda *args, **kwargs: None)
+    return salidas
+
+
+def test_abandono_saca_al_alumno_del_equipo_vigente(monkeypatch):
+    salidas = _inscripcion_con_equipo_abierto(monkeypatch, owner_id=5, miembros=(5, 7))
+
+    estudiantes.cambiar_estado_inscripcion(7, {'estado': 'abandono'})
+
+    assert salidas['quitados'] == [7]
+    assert salidas['corona'] == {}
+
+
+def test_abandono_del_owner_pasa_la_corona(monkeypatch):
+    salidas = _inscripcion_con_equipo_abierto(monkeypatch, owner_id=7, miembros=(7, 5, 9))
+    monkeypatch.setattr('gradebook_api.services.estudiantes.random.choice', lambda opciones: 9)
+
+    estudiantes.cambiar_estado_inscripcion(7, {'estado': 'abandono'})
+
+    assert salidas['quitados'] == [7]
+    assert salidas['corona'] == {'owner_id': 9}
+
+
+def test_abandono_del_owner_solo_se_queda_en_el_equipo(monkeypatch):
+    salidas = _inscripcion_con_equipo_abierto(monkeypatch, owner_id=7, miembros=(7,))
+
+    estudiantes.cambiar_estado_inscripcion(7, {'estado': 'abandono'})
+
+    assert salidas['quitados'] == []
+    assert salidas['corona'] == {}
+
+
+def test_abandono_sin_equipo_no_toca_nada(monkeypatch):
+    salidas = _inscripcion_con_equipo_abierto(monkeypatch, owner_id=5, miembros=(5, 9))
+
+    estudiantes.cambiar_estado_inscripcion(7, {'estado': 'abandono'})
+
+    assert salidas['quitados'] == []
+
+
+def test_baja_tambien_saca_del_equipo(monkeypatch):
+    salidas = _inscripcion_con_equipo_abierto(monkeypatch, owner_id=5, miembros=(5, 7))
+
+    estudiantes.cambiar_estado_inscripcion(7, {'estado': 'baja', 'motivo': 'x'})
+
+    assert salidas['quitados'] == [7]
 
 
 def test_cambiar_estado_baja_sin_motivo_400(monkeypatch):
@@ -415,6 +481,7 @@ def test_cambiar_estado_con_cursada_id_opera_en_esa_cursada(monkeypatch):
     monkeypatch.setattr(db, 'obtener_inscripcion',
                         lambda cursada_id, est_id: inscripcion_buscada.update(cursada_id=cursada_id) or {'id': 55})
     monkeypatch.setattr(db, 'actualizar_estado_inscripcion', lambda *args: 1)
+    monkeypatch.setattr(db, 'buscar_evaluacion_con_creacion_grupos', lambda cursada_id: None)
 
     estudiantes.cambiar_estado_inscripcion(7, {'estado': 'abandono', 'cursada_id': 42})
 
