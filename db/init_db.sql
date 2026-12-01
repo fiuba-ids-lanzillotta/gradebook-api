@@ -162,7 +162,8 @@ CREATE TABLE IF NOT EXISTS grupos (
     numero        SMALLINT     NOT NULL,
     nombre        VARCHAR(150) NOT NULL,
     owner_id      BIGINT       NOT NULL REFERENCES estudiantes(id),   -- estudiante creador
-    tutor_id      BIGINT                REFERENCES docentes(id),      -- opcional (puede no tener tutor)
+    tutor_id      BIGINT                REFERENCES docentes(id),      -- opcional: solo Profesor/Ayudante
+    cotutor_id    BIGINT                REFERENCES docentes(id),      -- opcional: Colaborador/Ayudante, no tutor de la evaluación
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at    TIMESTAMPTZ,
     UNIQUE (evaluacion_id, numero)

@@ -126,7 +126,8 @@ erDiagram
         smallint    numero           "NOT NULL (unico por evaluacion)"
         varchar     nombre           "NOT NULL (150)"
         bigint      owner_id      FK "-> estudiantes.id (creador)"
-        bigint      tutor_id      FK "-> docentes.id (nullable)"
+        bigint      tutor_id      FK "-> docentes.id (nullable; Profesor/Ayudante)"
+        bigint      cotutor_id    FK "-> docentes.id (nullable; Colaborador/Ayudante, no tutor de la evaluacion)"
         timestamptz created_at       "NOT NULL default now()"
         timestamptz updated_at       "nullable (la API)"
     }
@@ -204,7 +205,7 @@ erDiagram
     cursadas    ||--o{ evaluaciones      : "define"
     evaluaciones||--o{ grupos            : "arma (si es grupal)"
     estudiantes ||--o{ grupos            : "owner"
-    docentes    ||--o{ grupos            : "tutoriza"
+    docentes    ||--o{ grupos            : "tutoriza o cotutoriza"
     grupos      ||--o{ grupo_estudiantes : "integra"
     estudiantes ||--o{ grupo_estudiantes : "miembro"
     evaluaciones||--o{ evaluacion_instancias : "se rinde en"

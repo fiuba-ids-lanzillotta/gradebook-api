@@ -90,7 +90,7 @@ def test_habilitar_cierra_la_activa_y_transfiere_equipos(monkeypatch, espiar_reg
         {'grupo_id': 40, 'estudiante_id': 5},
     ] if 40 in ids else [])
     monkeypatch.setattr(db, 'insertar_grupo',
-                        lambda evaluacion_id, numero, nombre, owner_id, tutor_id=None:
+                        lambda evaluacion_id, numero, nombre, owner_id, tutor_id=None, cotutor_id=None:
                         insertados.append((evaluacion_id, numero, nombre, owner_id, tutor_id)) or {'id': 50})
     monkeypatch.setattr(db, 'agregar_miembro', lambda grupo_id, estudiante_id: miembros_agregados.append((grupo_id, estudiante_id)))
 
@@ -122,7 +122,7 @@ def test_habilitar_sin_activa_copia_desde_la_ultima_con_equipos(monkeypatch, esp
                         lambda ids: [g for eid in ids for g in equipos.get(eid, [])])
     monkeypatch.setattr(db, 'miembros_de_grupos', lambda ids: [])
     monkeypatch.setattr(db, 'insertar_grupo',
-                        lambda evaluacion_id, numero, nombre, owner_id, tutor_id=None:
+                        lambda evaluacion_id, numero, nombre, owner_id, tutor_id=None, cotutor_id=None:
                         insertados.append((evaluacion_id, numero, nombre)) or {'id': 50})
     monkeypatch.setattr(db, 'agregar_miembro', lambda grupo_id, estudiante_id: None)
     monkeypatch.setattr(db, 'actualizar_evaluacion',
@@ -146,7 +146,7 @@ def test_habilitar_no_copia_si_el_destino_ya_tiene_equipos(monkeypatch, espiar_r
     ])
     monkeypatch.setattr(db, 'miembros_de_grupos', lambda ids: [])
     monkeypatch.setattr(db, 'insertar_grupo',
-                        lambda evaluacion_id, numero, nombre, owner_id, tutor_id=None:
+                        lambda evaluacion_id, numero, nombre, owner_id, tutor_id=None, cotutor_id=None:
                         insertados.append(nombre) or {'id': 50})
     monkeypatch.setattr(db, 'agregar_miembro', lambda grupo_id, estudiante_id: None)
 

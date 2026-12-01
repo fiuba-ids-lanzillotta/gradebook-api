@@ -1,6 +1,8 @@
 """Equipos de las evaluaciones grupales de una cursada."""
 import random
 
+from postgrest.exceptions import APIError
+
 from ..constants import (
     ERROR_CODE_CURSADA_NOT_FOUND,
     ERROR_CODE_ESTUDIANTE_NOT_FOUND,
@@ -24,6 +26,8 @@ from .. import db, registro
 
 MAXIMO_NOMBRE_GRUPO = 150
 ESTADO_CURSANDO = 'cursando'
+CARGOS_TUTOR = ('Profesor', 'Ayudante')
+CARGOS_COTUTOR = ('Colaborador', 'Ayudante')
 
 
 def listar_de_cursada(cursada_id: int) -> dict:
@@ -89,7 +93,10 @@ def renombrar(grupo_id: int, nombre: str) -> dict:
 
 
 def asignar_tutores(asignaciones: list[dict]) -> dict:
-    """Actualiza el tutor de varios equipos. tutor_id null deja el equipo sin tutor."""
+    """
+    Actualiza tutor y cotutor de varios equipos. tutor_id null deja el equipo
+    sin tutor; cotutor_id sólo se actualiza si la clave viene en la asignación.
+    """
     if not isinstance(asignaciones, list) or not asignaciones:
         raise ValueError(construir_error_api(
             code=ERROR_CODE_INVALID_BODY,
@@ -99,6 +106,7 @@ def asignar_tutores(asignaciones: list[dict]) -> dict:
 
     sin_tutor = 0
     evaluaciones = {}
+    tutores_por_evaluacion = {}
 
     for item in asignaciones:
         if not isinstance(item, dict):
@@ -112,7 +120,15 @@ def asignar_tutores(asignaciones: list[dict]) -> dict:
         grupo = _grupo_o_404(grupo_id)
         tutor_id = _tutor_valido(item.get('tutor_id'))
         _evaluacion_requiere_corrector(grupo, tutor_id, evaluaciones)
-        db.actualizar_grupo(grupo_id, {'tutor_id': tutor_id})
+        cambios = {'tutor_id': tutor_id}
+
+        if 'cotutor_id' in item:
+            cotutor_id = _cotutor_valido(item.get('cotutor_id'), grupo, tutor_id, tutores_por_evaluacion)
+            _evaluacion_requiere_corrector(grupo, cotutor_id, evaluaciones)
+            cambios['cotutor_id'] = cotutor_id
+
+        db.actualizar_grupo(grupo_id, cambios)
+        _registrar_tutor(grupo, tutor_id, tutores_por_evaluacion)
         sin_tutor += 1 if tutor_id is None else 0
 
     registro.registrar(
@@ -286,8 +302,7 @@ def crear_mi_equipo(estudiante_id: int, nombre: str, padrones: list) -> dict:
 
     limpio = _nombre_valido(nombre)
     ids = _resolver_padrones(abierta, estudiante_id, padrones)
-    numero = db.proximo_numero_grupo(abierta['id'])
-    grupo = db.insertar_grupo(abierta['id'], numero, limpio, estudiante_id)
+    grupo = _insertar_con_numero_libre(abierta, limpio, estudiante_id)
     db.agregar_miembro(grupo['id'], estudiante_id)
 
     for integrante_id in ids:
@@ -301,6 +316,26 @@ def crear_mi_equipo(estudiante_id: int, nombre: str, padrones: list) -> dict:
     )
 
     return mi_equipo(estudiante_id)
+
+
+def _insertar_con_numero_libre(abierta: dict, nombre: str, estudiante_id: int) -> dict:
+    """
+    Crea el equipo con el primer número libre de la cursada. Si otro equipo se
+    creó justo antes con ese número (unique evaluacion+numero), reintenta con
+    el siguiente libre.
+    """
+    ultimo_error = None
+
+    for _ in range(3):
+        numero = db.proximo_numero_grupo(abierta['cursada_id'])
+        try:
+            return db.insertar_grupo(abierta['id'], numero, nombre, estudiante_id)
+        except APIError as error:
+            if getattr(error, 'code', None) != '23505':
+                raise
+            ultimo_error = error
+
+    raise ultimo_error
 
 
 def renombrar_mi_equipo(estudiante_id: int, nombre: str) -> dict:
@@ -578,21 +613,88 @@ def _grupo_o_404(grupo_id: int) -> dict:
     return grupo
 
 
-def _tutor_valido(tutor_id):
-    if tutor_id is None or str(tutor_id).strip() == '':
-        return None
-
-    tutor_id = validar_minimo(validar_entero(tutor_id, 'tutor_id'), 1, 'tutor_id')
-    docente = db.obtener_docente_por_id(tutor_id)
+def _docente_activo(docente_id, campo: str):
+    """Resuelve el docente del campo (tutor_id/cotutor_id): existe y está activo."""
+    docente_id = validar_minimo(validar_entero(docente_id, campo), 1, campo)
+    docente = db.obtener_docente_por_id(docente_id)
 
     if not docente or docente.get('activo') is False:
         raise ValueError(construir_error_api(
             code=ERROR_CODE_GRUPO_TUTOR,
+            message='Docente inválido',
+            description='El docente tiene que existir y estar activo.',
+        ), 400)
+
+    return docente_id, docente
+
+
+def _tutor_valido(tutor_id):
+    """Solo Profesor o Ayudante pueden tutorar un equipo (None lo deja sin tutor)."""
+    if tutor_id is None or str(tutor_id).strip() == '':
+        return None
+
+    tutor_id, docente = _docente_activo(tutor_id, 'tutor_id')
+
+    if docente.get('rol') not in CARGOS_TUTOR:
+        raise ValueError(construir_error_api(
+            code=ERROR_CODE_GRUPO_TUTOR,
             message='Tutor inválido',
-            description='El tutor tiene que ser un docente activo.',
+            description='El tutor tiene que ser Profesor o Ayudante.',
         ), 400)
 
     return tutor_id
+
+
+def _tutores_de_evaluacion(evaluacion_id: int, tutores_por_evaluacion: dict) -> dict:
+    """Mapa {grupo_id: tutor_id} de la evaluación (se carga una vez por evaluación)."""
+    if evaluacion_id not in tutores_por_evaluacion:
+        filas = db.listar_grupos_de_evaluaciones([evaluacion_id])
+        tutores_por_evaluacion[evaluacion_id] = {
+            fila['id']: fila.get('tutor_id') for fila in filas
+        }
+    return tutores_por_evaluacion[evaluacion_id]
+
+
+def _registrar_tutor(grupo: dict, tutor_id, tutores_por_evaluacion: dict) -> None:
+    """Actualiza el tutor del grupo en el mapa (para las asignaciones del batch)."""
+    _tutores_de_evaluacion(grupo['evaluacion_id'], tutores_por_evaluacion)[grupo['id']] = tutor_id
+
+
+def _cotutor_valido(cotutor_id, grupo: dict, tutor_id, tutores_por_evaluacion: dict):
+    """
+    Colaborador o Ayudante que no tutore otro grupo de la misma evaluación
+    (None lo deja sin cotutor).
+    """
+    if cotutor_id is None or str(cotutor_id).strip() == '':
+        return None
+
+    cotutor_id, docente = _docente_activo(cotutor_id, 'cotutor_id')
+
+    if docente.get('rol') not in CARGOS_COTUTOR:
+        raise ValueError(construir_error_api(
+            code=ERROR_CODE_GRUPO_TUTOR,
+            message='Cotutor inválido',
+            description='El cotutor tiene que ser Colaborador o Ayudante.',
+        ), 400)
+
+    if cotutor_id == tutor_id:
+        raise ValueError(construir_error_api(
+            code=ERROR_CODE_GRUPO_TUTOR,
+            message='Cotutor inválido',
+            description='El cotutor no puede ser el tutor del equipo.',
+        ), 400)
+
+    tutores = _tutores_de_evaluacion(grupo['evaluacion_id'], tutores_por_evaluacion)
+    ocupados = {tutor for otro_id, tutor in tutores.items()
+                if otro_id != grupo['id'] and tutor is not None}
+    if cotutor_id in ocupados:
+        raise ValueError(construir_error_api(
+            code=ERROR_CODE_GRUPO_TUTOR,
+            message='Cotutor inválido',
+            description='El cotutor ya es tutor de un equipo de esta evaluación.',
+        ), 400)
+
+    return cotutor_id
 
 
 def _evaluacion_requiere_corrector(grupo: dict, tutor_id, evaluaciones: dict = None):
@@ -686,6 +788,7 @@ def _integrantes(filas: list[dict], owner_id: int) -> list[dict]:
 
 def _dto_base(grupo: dict) -> dict:
     tutor = db.obtener_docente_por_id(grupo['tutor_id']) if grupo.get('tutor_id') else {}
+    cotutor = db.obtener_docente_por_id(grupo['cotutor_id']) if grupo.get('cotutor_id') else {}
 
     return {
         'id': grupo['id'],
@@ -695,6 +798,8 @@ def _dto_base(grupo: dict) -> dict:
         'owner_id': grupo['owner_id'],
         'tutor_id': grupo.get('tutor_id'),
         'tutor_nombre': f"{tutor.get('nombre') or ''} {tutor.get('apellido') or ''}".strip(),
+        'cotutor_id': grupo.get('cotutor_id'),
+        'cotutor_nombre': f"{cotutor.get('nombre') or ''} {cotutor.get('apellido') or ''}".strip(),
     }
 
 

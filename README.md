@@ -215,7 +215,7 @@ y diagramas de los flujos en [`docs/flujos.md`](docs/flujos.md).
 | GET | `/materias` | `cursadas.leer` | Catálogo de materias (`{id, codigo, nombre, descripcion}`), ordenado por código. |
 | GET | `/cursadas/{id}/grupos` | `estudiantes.leer` | Equipos de las evaluaciones grupales de la cursada (tutor + cantidad de integrantes). |
 | GET/PUT | `/grupos/{id}` | `estudiantes.leer` / `estudiantes.modificar` | Detalle (integrantes, candidatos, otros equipos de la evaluación) / renombrar (`{nombre}`). |
-| PUT | `/grupos/tutores` | `estudiantes.modificar` | Asigna tutores en lote (`{asignaciones: [{grupo_id, tutor_id|null}]}`; `null` deja sin tutor). |
+| PUT | `/grupos/tutores` | `estudiantes.modificar` | Asigna tutores en lote (`{asignaciones: [{grupo_id, tutor_id|null, cotutor_id?}]}`; el tutor es Profesor/Ayudante y el cotutor Colaborador/Ayudante que no tutoree otro equipo de la evaluación). |
 | POST | `/grupos/{id}/integrantes` | `estudiantes.modificar` | Suma un alumno que esté cursando y no integre otro equipo de la evaluación. |
 | DELETE | `/grupos/{id}/integrantes/{estudianteId}` | `estudiantes.modificar` | Echa a un integrante (el equipo no puede quedar sin owner). |
 | POST | `/grupos/{id}/integrantes/{estudianteId}/transferir` | `estudiantes.modificar` | Mueve al alumno a otro equipo de la misma evaluación (`{grupo_destino_id}`). |

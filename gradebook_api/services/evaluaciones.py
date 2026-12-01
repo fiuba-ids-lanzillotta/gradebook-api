@@ -104,7 +104,7 @@ def _transferir_equipos(origen: dict, destino: dict) -> int:
 
     for grupo in grupos_origen:
         nuevo = db.insertar_grupo(destino['id'], grupo['numero'], grupo['nombre'],
-                                  grupo['owner_id'], grupo.get('tutor_id'))
+                                  grupo['owner_id'], grupo.get('tutor_id'), grupo.get('cotutor_id'))
 
         for estudiante_id in por_grupo.get(grupo['id'], []):
             db.agregar_miembro(nuevo['id'], estudiante_id)

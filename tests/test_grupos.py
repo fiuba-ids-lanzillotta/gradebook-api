@@ -1,4 +1,5 @@
 import pytest
+from postgrest.exceptions import APIError
 
 import app as app_module
 from gradebook_api import db, cache
@@ -109,7 +110,11 @@ def _preparar_tutores(monkeypatch, requiere_corrector=True):
     monkeypatch.setattr(db, 'obtener_evaluacion', lambda evaluacion_id: {
         'id': 8, 'nombre': 'TP', 'requiere_corrector': requiere_corrector,
     })
-    monkeypatch.setattr(db, 'obtener_docente_por_id', lambda docente_id: {'id': docente_id, 'activo': True})
+    cargos = {5: 'Ayudante', 6: 'Colaborador', 7: 'Profesor', 8: 'Ayudante'}
+    monkeypatch.setattr(db, 'obtener_docente_por_id',
+                        lambda docente_id: {'id': docente_id, 'activo': True, 'rol': cargos.get(docente_id)})
+    monkeypatch.setattr(db, 'listar_grupos_de_evaluaciones',
+                        lambda ids: [{'id': 3, 'tutor_id': None}, {'id': 4, 'tutor_id': 5}])
     actualizaciones = []
     monkeypatch.setattr(db, 'actualizar_grupo', lambda grupo_id, campos: actualizaciones.append(campos))
     monkeypatch.setattr('gradebook_api.registro.registrar', lambda *args, **kwargs: None)
@@ -142,6 +147,67 @@ def test_asignar_tutores_ok_con_corrector(monkeypatch):
 
     assert actualizaciones == [{'tutor_id': 5}]
     assert resultado['actualizados'] == 1
+
+
+def test_asignar_tutores_rechaza_colaborador_como_tutor(monkeypatch):
+    actualizaciones = _preparar_tutores(monkeypatch)
+
+    with pytest.raises(ValueError) as error:
+        grupos.asignar_tutores([{'grupo_id': 3, 'tutor_id': 6}])
+
+    assert error.value.args[1] == 400
+    assert actualizaciones == []
+
+
+def test_asignar_tutores_cotutor_rechaza_profesor(monkeypatch):
+    actualizaciones = _preparar_tutores(monkeypatch)
+
+    resultado = grupos.asignar_tutores([{'grupo_id': 3, 'tutor_id': 7, 'cotutor_id': 6}])
+    assert actualizaciones == [{'tutor_id': 7, 'cotutor_id': 6}]
+    assert resultado['actualizados'] == 1
+
+    actualizaciones.clear()
+    with pytest.raises(ValueError) as error:
+        grupos.asignar_tutores([{'grupo_id': 3, 'tutor_id': 5, 'cotutor_id': 7}])
+
+    assert error.value.args[1] == 400
+    assert actualizaciones == []
+
+
+def test_asignar_tutores_cotutor_ayudante_ok_si_no_tutorea(monkeypatch):
+    actualizaciones = _preparar_tutores(monkeypatch)
+
+    grupos.asignar_tutores([{'grupo_id': 3, 'tutor_id': 7, 'cotutor_id': 8}])
+
+    assert actualizaciones == [{'tutor_id': 7, 'cotutor_id': 8}]
+
+
+def test_asignar_tutores_cotutor_rechaza_tutor_de_la_evaluacion(monkeypatch):
+    actualizaciones = _preparar_tutores(monkeypatch)
+
+    with pytest.raises(ValueError) as error:
+        grupos.asignar_tutores([{'grupo_id': 3, 'tutor_id': 7, 'cotutor_id': 5}])
+
+    assert error.value.args[1] == 400
+    assert actualizaciones == []
+
+
+def test_asignar_tutores_cotutor_distinto_del_tutor(monkeypatch):
+    actualizaciones = _preparar_tutores(monkeypatch)
+
+    with pytest.raises(ValueError) as error:
+        grupos.asignar_tutores([{'grupo_id': 3, 'tutor_id': 8, 'cotutor_id': 8}])
+
+    assert error.value.args[1] == 400
+    assert actualizaciones == []
+
+
+def test_asignar_tutores_sin_clave_cotutor_no_la_toca(monkeypatch):
+    actualizaciones = _preparar_tutores(monkeypatch)
+
+    grupos.asignar_tutores([{'grupo_id': 3, 'tutor_id': 5}])
+
+    assert actualizaciones == [{'tutor_id': 5}]
 
 
 def test_listar_incluye_requiere_corrector(monkeypatch):
@@ -270,6 +336,27 @@ def test_crear_mi_equipo_falla_si_la_creacion_esta_cerrada(monkeypatch):
         grupos.crear_mi_equipo(2, 'Halcones', [])
 
     assert error.value.args[1] == 409
+
+
+def test_crear_mi_equipo_reintenta_si_el_numero_se_ocupo(monkeypatch):
+    _alumno_sin_equipo(monkeypatch)
+    numeros = iter([5, 6])
+    llamadas = {'insertos': 0}
+    monkeypatch.setattr(db, 'proximo_numero_grupo', lambda cursada_id: next(numeros))
+
+    def _insertar(evaluacion_id, numero, nombre, owner_id, tutor_id=None, cotutor_id=None):
+        llamadas['insertos'] += 1
+        if numero == 5:
+            raise APIError({'code': '23505', 'message': 'dup', 'details': '', 'hint': ''})
+        return {'id': 30, 'numero': numero, 'nombre': nombre, 'evaluacion_id': evaluacion_id}
+
+    monkeypatch.setattr(db, 'insertar_grupo', _insertar)
+    monkeypatch.setattr(db, 'agregar_miembro', lambda grupo_id, estudiante_id: None)
+    monkeypatch.setattr('gradebook_api.registro.registrar', lambda *args, **kwargs: None)
+
+    grupos.crear_mi_equipo(2, 'Halcones', [])
+
+    assert llamadas['insertos'] == 2
 
 
 def test_salir_del_owner_solo_no_puede(monkeypatch):

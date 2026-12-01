@@ -859,7 +859,7 @@ def contar_asistencias(clase_id: int, estado: str = None, enviado: bool = None,
 # Grupos (equipos de una evaluación grupal)
 # ---------------------------------------------------------------
 
-CAMPOS_GRUPO = 'id, evaluacion_id, numero, nombre, owner_id, tutor_id, created_at, updated_at'
+CAMPOS_GRUPO = 'id, evaluacion_id, numero, nombre, owner_id, tutor_id, cotutor_id, created_at, updated_at'
 CAMPOS_EVALUACION_GRUPO = 'id, cursada_id, nombre, modalidad, criterio, permite_crear_grupos, requiere_corrector'
 CAMPOS_EVALUACION = (
     'id, cursada_id, nombre, descripcion, tipo, criterio, peso, modalidad, '
@@ -967,20 +967,21 @@ def inscripciones_cursando_de(estudiante_id: int) -> list[dict]:
             .execute().data)
 
 
-def proximo_numero_grupo(evaluacion_id: int) -> int:
-    """Siguiente número de equipo dentro de la evaluación (1 si aún no hay)."""
+def proximo_numero_grupo(cursada_id: int) -> int:
+    """Primer número de equipo libre en la cursada: el número es propio de cada
+    equipo dentro de la cursada, así que el nuevo ocupa el menor que no use
+    ningún grupo existente."""
     filas = (cliente.table('grupos')
-             .select('numero')
-             .eq('evaluacion_id', evaluacion_id)
-             .order('numero', desc=True)
-             .limit(1)
+             .select('numero, evaluaciones!inner(cursada_id)')
+             .eq('evaluaciones.cursada_id', cursada_id)
              .execute().data)
+    usados = {fila['numero'] for fila in filas}
 
-    return filas[0]['numero'] + 1 if filas else 1
+    return min(set(range(1, len(usados) + 2)) - usados)
 
 
 def insertar_grupo(evaluacion_id: int, numero: int, nombre: str, owner_id: int,
-                   tutor_id=None) -> dict:
+                   tutor_id=None, cotutor_id=None) -> dict:
     """Inserta un equipo y retorna la fila creada."""
     filas = cliente.table('grupos').insert({
         'evaluacion_id': evaluacion_id,
@@ -988,6 +989,7 @@ def insertar_grupo(evaluacion_id: int, numero: int, nombre: str, owner_id: int,
         'nombre':        nombre,
         'owner_id':      owner_id,
         'tutor_id':      tutor_id,
+        'cotutor_id':    cotutor_id,
         'created_at':    _ahora_iso(),
     }).execute().data
 
