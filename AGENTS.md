@@ -60,10 +60,10 @@ that value. It is shared with the frontend consumer and the Bruno collection —
 them at once (see the `manage-secrets` skill).
 
 **Redis (Upstash, REST)** powers two features, both **env-gated** (disabled without credentials)
-and **fail-open** (never break the request if Redis is down). Todas las claves van namespaced
-por entorno: `CACHE_NAMESPACE` (`config.py`) es `sha1(SUPABASE_URL)[:8]` — el cache usa
-`gradebook-api:cache:<ns>:` y el rate limit `gradebook-api:<ns>:*`, así dos `.env` que
-compartan la misma instancia Upstash (local y prod) nunca se leen entre sí.
+and **fail-open** (never break the request if Redis is down). All keys are namespaced per
+environment: `CACHE_NAMESPACE` (`config.py`) is `sha1(SUPABASE_URL)[:8]` — the cache uses
+`gradebook-api:cache:<ns>:` and the rate limit `gradebook-api:<ns>:*`, so two `.env` files
+sharing the same Upstash instance (local and prod) never read each other's entries.
 - **Rate limiting** per IP (`before_request` in `app.py` → `ratelimit.py`).
 - **Cache** (`cache.py`): cache-aside per resource, **invalidated on every write**. Keys:
   `roles:lista` (roles + their permissions) and `roles:permisos:<codigo>` (role→permissions matrix
