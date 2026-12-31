@@ -160,10 +160,10 @@ Studio local: <http://127.0.0.1:54323>. La config del stack está commiteada en
 `supabase/config.toml`.
 
 Si `.env.local` mantiene las integraciones cloud de prod (`UPSTASH_*`, `QSTASH_*`,
-`MAIL_WORKER_URL`), ojo con dos efectos: el cache Redis es el mismo namespace que prod (la
-instancia local puede servirle a prod datos cacheados de la base local hasta que venza el TTL)
-y los QRs se encolan al worker real (llegan emails de verdad). Para evitarlo, dejá esas vars
-vacías en `.env.local` (modo dev: cache/rate limit off, emails logueados).
+`MAIL_WORKER_URL`), las claves de cache y rate limit no se pisan entre entornos: el prefijo
+lleva un namespace derivado de `SUPABASE_URL` (`gradebook-api:cache:<ns>:`). Pero ojo con
+los QRs: se encolan al worker real (llegan emails de verdad). Para evitarlo, dejá `QSTASH_*`/
+`MAIL_WORKER_URL` vacías en `.env.local` (modo dev: emails logueados).
 
 ### 3. Instalación y ejecución
 
@@ -227,8 +227,8 @@ y diagramas de los flujos en [`docs/flujos.md`](docs/flujos.md).
 | GET | `/me/asistencias` | (alumno) | Sus asistencias en la cursada (clase con fecha/título + estado/método) con resumen por estado. |
 | GET | `/me/companeros` | (alumno) | Compañeros cursando su misma cursada (padrón, nombre, equipo actual en la evaluación con creación abierta) para armar equipo. |
 | GET | `/cursadas/{id}/estudiantes/{id}/calificaciones` | `notas.leer` | Perfil de notas del alumno: una categoría por evaluación con `visibilidad` habilitada, una celda por instancia (en grupales, la nota del equipo). |
-| GET | `/cursadas/{id}/vista` | `notas.leer` | Planilla de la cursada (`{categorias, alumnos}`): cada inscripto con estado y la nota de cada instancia habilitada. `?q=` busca por nombre/apellido/padrón/mail. |
-| GET/PUT | `/instancias/{id}/notas` | `notas.leer` / `evaluaciones.gestionar` | Ítems a calificar (alumnos inscriptos o equipos) con su nota o pendiente / carga masiva (`{notas: [{estudiante_id\|grupo_id, nota?, estado?, observaciones?}]}`, upsert; el corrector queda como el docente autenticado). |
+| GET | `/cursadas/{id}/vista` | `notas.leer` | Planilla de la cursada (`{categorias, alumnos}`): cada inscripto con estado y la celda (`nota`, `estado`, `corrector`, `corrector_id`, `equipo_id` en grupales) de cada instancia habilitada; en grupales la celda muestra la nota del integrante si existe, si no la del equipo. `?q=` busca por nombre/apellido/padrón/mail. |
+| GET/PUT | `/instancias/{id}/notas` | `notas.leer` / `evaluaciones.gestionar` | Ítems a calificar (alumnos inscriptos o equipos) con su nota o pendiente / carga masiva (`{notas: [{estudiante_id\|grupo_id, nota?, estado?, observaciones?, corrector_id?}]}`, upsert). En evaluación grupal, `grupo_id` carga la nota del equipo y `estudiante_id` la de un integrante cursando. `corrector_id`: ausente = docente autenticado, `null` desasigna; una entrada sin nota/estado sólo (re)asigna el corrector. Solo en instancias `abierta` (409 si está cerrada). |
 | GET | `/cursadas/{id}/metricas` | `metricas.leer` | Estadísticas del dashboard: inscripciones por estado + `promocionados` (cursando con todas las obligatorias aprobadas en su última instancia), rendidos/pendientes/promedio/correcciones por instancia, equipos y tutores. |
 | GET/POST | `/cursadas/{id}/evaluaciones` | `evaluaciones.leer` / `evaluaciones.gestionar` | Categorías de la cursada con cantidad de instancias / crea una (`{nombre, tipo, criterio, peso, modalidad, instancias, requiere_corrector?}`; arranca deshabilitada y con `instancias` instancias numeradas). |
 | GET/POST | `/evaluaciones/{id}/instancias` | `evaluaciones.leer` / `evaluaciones.gestionar` | Instancias de la evaluación (fechas/convocatorias donde se rinde) ordenadas por número / crea una abierta (`{nombre, fecha?}`; el `numero` se asigna solo). |

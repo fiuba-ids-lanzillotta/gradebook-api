@@ -9,6 +9,7 @@ tirar abajo el servicio (degradación, no error).
 import logging
 
 from .config import (
+    CACHE_NAMESPACE,
     UPSTASH_REDIS_REST_URL,
     UPSTASH_REDIS_REST_TOKEN,
     RATE_LIMIT_MAXIMO,
@@ -40,7 +41,7 @@ def _obtener_limiter():
     _limiter = Ratelimit(
         redis=redis,
         limiter=FixedWindow(max_requests=RATE_LIMIT_MAXIMO, window=RATE_LIMIT_VENTANA_SEGUNDOS),
-        prefix='gradebook-api',
+        prefix=f'gradebook-api:{CACHE_NAMESPACE}',
     )
 
     return _limiter

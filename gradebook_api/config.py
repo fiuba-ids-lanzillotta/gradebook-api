@@ -4,6 +4,7 @@ Configuración de la aplicación leída del entorno (variables de deploy).
 Se separa de `constants.py` (que sólo tiene constantes de dominio) porque estos
 valores dependen del entorno y algunos son sensibles (credenciales, secretos).
 """
+import hashlib
 import os
 
 from dotenv import load_dotenv
@@ -33,6 +34,11 @@ API_KEY = os.getenv('API_KEY', '')
 # credenciales, ambos quedan deshabilitados (fail-open).
 UPSTASH_REDIS_REST_URL   = os.getenv('UPSTASH_REDIS_REST_URL', '')
 UPSTASH_REDIS_REST_TOKEN = os.getenv('UPSTASH_REDIS_REST_TOKEN', '')
+
+# Namespace de Redis por fuente de datos: si varios entornos (local, prod,
+# previews) comparten la misma instancia de Upstash, sus claves no colisionan.
+# Deriva de SUPABASE_URL, que identifica a qué base responde esta API.
+CACHE_NAMESPACE = hashlib.sha1((SUPABASE_URL or 'sin-supabase').encode()).hexdigest()[:8]
 
 # Rate limiting: límite por IP (RATE_LIMIT_MAX requests por RATE_LIMIT_WINDOW seg).
 RATE_LIMIT_MAXIMO           = int(os.getenv('RATE_LIMIT_MAX', '100'))

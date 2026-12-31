@@ -34,6 +34,7 @@ from .constants import (
     DEFAULT_OFFSET,
     DEFAULT_LIMIT,
     TIPO_ESTUDIANTE,
+    PREFIJOS_APELLIDO,
 )
 
 logger = logging.getLogger(__name__)
@@ -200,6 +201,18 @@ def validar_formato_email(email: str) -> str:
         ))
 
     return email.lower()
+
+
+def apellido_corto(apellido: str) -> str:
+    """Primer apellido conservando prefijos compuestos ('Galluccio Antunez' →
+    'Galluccio'; 'Lo Iacono' → 'Lo Iacono')."""
+    partes = (apellido or '').split()
+    corte = 0
+
+    while corte < len(partes) - 1 and partes[corte].lower() in PREFIJOS_APELLIDO:
+        corte += 1
+
+    return ' '.join(partes[:corte + 1]) if partes else ''
 
 
 def validar_booleano(valor, nombre: str) -> bool:

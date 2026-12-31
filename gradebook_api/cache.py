@@ -11,13 +11,14 @@ import json
 import logging
 
 from .config import (
+    CACHE_NAMESPACE,
     UPSTASH_REDIS_REST_URL,
     UPSTASH_REDIS_REST_TOKEN,
 )
 
 logger = logging.getLogger(__name__)
 
-_PREFIJO = 'gradebook-api:cache:'
+_PREFIJO = f'gradebook-api:cache:{CACHE_NAMESPACE}:'
 _cliente = None
 _inicializado = False
 

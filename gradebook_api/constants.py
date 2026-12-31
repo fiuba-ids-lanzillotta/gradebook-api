@@ -19,6 +19,15 @@ ROLES = (ROL_SUPER_ADMIN, ROL_ADMIN, ROL_SUPERUSUARIO, ROL_USUARIO)
 # Cargos de cátedra válidos para los docentes
 CARGOS_DOCENTE = ('Profesor', 'Ayudante', 'Colaborador')
 
+# Prefijos de apellidos compuestos ('Lo Iacono', 'Di Matteo', 'De la Fuente'):
+# al abreviar un apellido se conserva el prefijo junto a la palabra que le sigue
+PREFIJOS_APELLIDO = frozenset({
+    'de', 'del', 'di', 'da', 'do', 'dos', 'das', 'du',
+    'la', 'las', 'le', 'lo', 'los',
+    'van', 'von', 'der', 'den', 'ten', 'ter',
+    'san', 'santa', 'st', 'mc', 'mac',
+})
+
 # Cuatrimestres válidos de una cursada
 CUATRIMESTRES = (1, 2)
 
@@ -209,6 +218,7 @@ ERROR_CODE_GRUPO_NOT_FOUND = 'grupo.not.found'
 ERROR_CODE_GRUPO_MIEMBRO   = 'grupo.miembro.invalido'
 ERROR_CODE_EVALUACION_NOT_FOUND = 'evaluacion.not.found'
 ERROR_CODE_INSTANCIA_NOT_FOUND  = 'instancia.not.found'
+ERROR_CODE_INSTANCIA_CERRADA    = 'instancia.cerrada'
 ERROR_CODE_INVALID_ESTADO_INSTANCIA = 'invalid.estado.instancia'
 ERROR_CODE_NOTA_INVALIDA          = 'nota.invalida'
 ERROR_CODE_EVALUACION_NO_GRUPAL = 'evaluacion.no.grupal'

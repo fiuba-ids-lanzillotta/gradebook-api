@@ -733,11 +733,17 @@ paths:
       summary: Carga o corrige notas de la instancia (evaluaciones.gestionar)
       description: >
         Upsert por destino (`UNIQUE instancia+estudiante` o `instancia+grupo`).
-        Body `{notas: [...]}` con `estudiante_id` si la evaluación es individual o
-        `grupo_id` si es grupal; `nota` (0-10) si el criterio es `nota`, si no
-        `estado` (`aprobado`|`desaprobado` o `entregado`|`no_entregado` según el
-        criterio) y `observaciones` opcional. El corrector queda registrado como
-        el docente autenticado. Devuelve la instancia como en el GET.
+        Body `{notas: [...]}` con `estudiante_id` si la evaluación es individual;
+        si es grupal, `grupo_id` carga la nota del equipo y `estudiante_id` la
+        nota propia de un integrante cursando. `nota` (0-10) si el criterio es
+        `nota`, si no `estado` (`aprobado`|`desaprobado` o
+        `entregado`|`no_entregado` según el criterio) y `observaciones`
+        opcional. `corrector_id` es opcional en cada entrada: ausente = el
+        docente autenticado, `null` desasigna el corrector, un id lo pisa (debe
+        ser un docente activo). Una entrada sin `nota` ni `estado` sólo
+        (re)asigna el corrector, sin tocar la nota cargada. La instancia debe
+        estar `abierta` (409 si está cerrada). Devuelve la instancia como en
+        el GET.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: instanciaId, in: path, required: true, schema: { type: integer } }
@@ -759,12 +765,17 @@ paths:
                       nota: { type: number }
                       estado: { type: string }
                       observaciones: { type: string }
+                      corrector_id:
+                        type: integer
+                        nullable: true
+                        description: Docente corrector; null desasigna, ausente = autenticado
       responses:
         '200': { description: '{evaluacion, instancia, items} actualizado' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { description: 'La instancia está cerrada' }
 
   /cursadas/{cursadaId}/grupos:
     get:
@@ -959,7 +970,11 @@ paths:
       summary: Planilla de la cursada (notas.leer)
       description: >
         Todos los inscriptos, con estado y la nota de cada instancia de las
-        categorías habilitadas. En una grupal la nota es la del equipo. Solo lectura.
+        categorías habilitadas. En una grupal la celda muestra la nota propia
+        del integrante si existe, si no la del equipo. Cada categoría trae
+        `modalidad` y `requiere_corrector`; cada instancia su `estado`; y cada
+        celda `nota`, `estado`, `corrector` (apellido abreviado), `corrector_id`
+        y, en grupales, `equipo_id`. Solo lectura.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: cursadaId, in: path, required: true, schema: { type: integer } }

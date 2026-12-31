@@ -1320,6 +1320,32 @@ def upsert_nota_grupo(instancia_id: int, grupo_id: int, corrector_id, datos: dic
     return filas[0] if filas else {}
 
 
+def asignar_corrector_nota(instancia_id: int, estudiante_id: int, corrector_id) -> None:
+    """Pisa sólo el corrector de la nota; crea la fila pendiente si no existe."""
+    filas = (cliente.table('notas')
+             .update({'corrector_id': corrector_id, 'updated_at': _ahora_iso()})
+             .eq('instancia_id', instancia_id).eq('estudiante_id', estudiante_id)
+             .execute().data)
+    if not filas:
+        cliente.table('notas').insert({
+            'instancia_id': instancia_id, 'estudiante_id': estudiante_id,
+            'corrector_id': corrector_id, 'created_at': _ahora_iso(),
+        }).execute()
+
+
+def asignar_corrector_nota_grupo(instancia_id: int, grupo_id: int, corrector_id) -> None:
+    """Pisa sólo el corrector de la nota del equipo; crea la fila si no existe."""
+    filas = (cliente.table('notas_grupo')
+             .update({'corrector_id': corrector_id, 'updated_at': _ahora_iso()})
+             .eq('instancia_id', instancia_id).eq('grupo_id', grupo_id)
+             .execute().data)
+    if not filas:
+        cliente.table('notas_grupo').insert({
+            'instancia_id': instancia_id, 'grupo_id': grupo_id,
+            'corrector_id': corrector_id, 'created_at': _ahora_iso(),
+        }).execute()
+
+
 # ---------------------------------------------------------------
 # Métricas de la cursada
 # ---------------------------------------------------------------

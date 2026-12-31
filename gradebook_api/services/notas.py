@@ -7,10 +7,12 @@ from ..constants import (
     ERROR_CODE_CURSADA_NOT_FOUND,
     ERROR_CODE_ESTUDIANTE_NOT_FOUND,
     ERROR_CODE_INSCRIPCION_NOT_FOUND,
+    ERROR_CODE_INSTANCIA_CERRADA,
     ERROR_CODE_INSTANCIA_NOT_FOUND,
     ERROR_CODE_NOTA_INVALIDA,
+    ESTADO_INSTANCIA_CERRADA,
 )
-from ..utils import construir_error_api, validar_entero, validar_minimo
+from ..utils import construir_error_api, validar_entero, validar_minimo, apellido_corto
 from .evaluaciones import MODALIDAD_GRUPAL
 
 CRITERIO_NOTA = 'nota'
@@ -19,6 +21,12 @@ ESTADOS_POR_CRITERIO = {
     'entregado_no_entregado': ('entregado', 'no_entregado'),
 }
 NOTA_MINIMA, NOTA_MAXIMA = 0, 10
+ETIQUETAS_ESTADO = {
+    'aprobado':     'Aprobado',
+    'desaprobado':  'Desaprobado',
+    'entregado':    'Entregado',
+    'no_entregado': 'No entregado',
+}
 
 
 def mis_notas(estudiante_id: int) -> dict:
@@ -238,7 +246,10 @@ def vista_de_cursada(cursada_id: int, q: str = None) -> dict:
                 nota = notas.get((estudiante.get('id'), instancia['id']))
                 if grupal and nota is None:
                     nota = notas_grupo.get((equipo, instancia['id']))
-                celdas[str(instancia['id'])] = _celda(nota)
+                celda = _celda(nota)
+                if grupal:
+                    celda['equipo_id'] = equipo
+                celdas[str(instancia['id'])] = celda
 
         alumnos.append({
             'id': estudiante.get('id'),
@@ -258,8 +269,11 @@ def vista_de_cursada(cursada_id: int, q: str = None) -> dict:
                 'id': evaluacion.get('id'),
                 'nombre': evaluacion.get('nombre') or '',
                 'criterio': evaluacion.get('criterio') or '',
+                'modalidad': evaluacion.get('modalidad') or '',
+                'requiere_corrector': evaluacion.get('requiere_corrector') is not False,
                 'instancias': [
-                    {'id': instancia.get('id'), 'nombre': instancia.get('nombre') or '', 'numero': instancia.get('numero')}
+                    {'id': instancia.get('id'), 'nombre': instancia.get('nombre') or '',
+                     'numero': instancia.get('numero'), 'estado': instancia.get('estado')}
                     for instancia in por_evaluacion.get(evaluacion['id'], [])
                 ],
             }
@@ -274,12 +288,13 @@ def _celda(nota: dict) -> dict:
     apellido = ''
 
     if corrector:
-        apellido = corrector.get('apellido') or corrector.get('nombre') or ''
+        apellido = apellido_corto(corrector.get('apellido') or corrector.get('nombre') or '')
 
     return {
         'nota': None if not nota else nota.get('nota'),
         'estado': None if not nota else nota.get('estado'),
         'corrector': apellido,
+        'corrector_id': None if not corrector else corrector.get('id'),
     }
 
 
@@ -355,23 +370,41 @@ def notas_de(instancia_id: int) -> dict:
 def cargar(instancia_id: int, body: dict, corrector_id) -> dict:
     """
     Carga/corrige masivamente las notas de la instancia.
-    Body {notas: [{estudiante_id|grupo_id, nota?, estado?, observaciones?}]}
-    según la evaluación sea individual o grupal; valida contra su criterio.
+    Body {notas: [{estudiante_id|grupo_id, nota?, estado?, corrector_id?, observaciones?}]}.
+    En una grupal, `grupo_id` escribe la nota del equipo y `estudiante_id` la
+    nota propia de un integrante; valida contra el criterio de la evaluación.
+    `corrector_id` pisa el corrector (null lo desasigna; ausente = el docente
+    autenticado); una entrada sin nota ni estado sólo (re)asigna el corrector.
     """
     instancia, evaluacion = _instancia_y_evaluacion(instancia_id)
-    grupal = evaluacion.get('modalidad') == MODALIDAD_GRUPAL
-    entradas = _entradas_validas(body or {}, instancia, evaluacion, grupal)
 
-    for destino_id, datos in entradas:
-        if grupal:
-            db.upsert_nota_grupo(instancia['id'], destino_id, corrector_id, datos)
+    if instancia.get('estado') == ESTADO_INSTANCIA_CERRADA:
+        raise ValueError(construir_error_api(
+            code=ERROR_CODE_INSTANCIA_CERRADA,
+            message='Instancia cerrada',
+            description=f'No se pueden cargar notas en "{instancia.get("nombre")}" porque está cerrada.',
+        ), 409)
+
+    grupal = evaluacion.get('modalidad') == MODALIDAD_GRUPAL
+    entradas = _entradas_validas(body or {}, instancia, evaluacion, grupal, corrector_id)
+
+    for tipo, destino_id, datos, corrector in entradas:
+        if datos is None:
+            if tipo == 'grupo':
+                db.asignar_corrector_nota_grupo(instancia['id'], destino_id, corrector)
+            else:
+                db.asignar_corrector_nota(instancia['id'], destino_id, corrector)
+        elif tipo == 'grupo':
+            db.upsert_nota_grupo(instancia['id'], destino_id, corrector, datos)
         else:
-            db.upsert_nota(instancia['id'], destino_id, corrector_id, datos)
+            db.upsert_nota(instancia['id'], destino_id, corrector, datos)
 
     registro.registrar(
         ACCION_NOTAS_CARGA,
-        f'Cargó {len(entradas)} notas en "{instancia.get("nombre")}" de "{evaluacion.get("nombre")}"',
-        detalle={'instancia_id': instancia['id'], 'cantidad': len(entradas)},
+        _descripcion_carga(entradas, instancia, evaluacion),
+        detalle={'instancia_id': instancia['id'], 'cantidad': len(entradas),
+                 'entradas': [_detalle_entrada(tipo, destino_id, datos, corrector)
+                              for tipo, destino_id, datos, corrector in entradas]},
         cursada_id=evaluacion.get('cursada_id'),
     )
 
@@ -427,47 +460,96 @@ def _campos_nota(fila: dict) -> dict:
             'corrector': fila.get('corrector'), 'corregido_at': fila.get('corregido_at')}
 
 
-def _entradas_validas(body: dict, instancia: dict, evaluacion: dict, grupal: bool) -> list:
-    """Valida el body de carga y devuelve [(destino_id, {nota|estado, observaciones})]."""
+def _entradas_validas(body: dict, instancia: dict, evaluacion: dict, grupal: bool, corrector_caller) -> list:
+    """Valida el body y devuelve [(tipo, destino_id, datos|None, corrector)]."""
     notas = body.get('notas')
     if not isinstance(notas, list) or not notas:
         raise _nota_invalida('Body inválido', 'Se espera {notas: [...]} con al menos una nota.')
 
     validos = _destinos_validos(evaluacion, grupal)
-    clave = 'grupo_id' if grupal else 'estudiante_id'
     entradas = []
 
     for posicion, entrada in enumerate(notas):
-        destino_id = _destino_id(entrada, clave, validos)
+        tipo, destino_id = _destino_de(entrada, validos, grupal)
         datos = _datos_calificacion(entrada, evaluacion.get('criterio'), posicion)
-        entradas.append((destino_id, datos))
+        tiene_corrector = isinstance(entrada, dict) and 'corrector_id' in entrada
+        if datos is None and not tiene_corrector:
+            raise _nota_invalida(
+                'Nota inválida',
+                f'La nota #{posicion + 1} debe traer nota, estado o corrector_id.')
+        corrector = _corrector_de(entrada, corrector_caller)
+        entradas.append((tipo, destino_id, datos, corrector))
 
     return entradas
 
 
-def _destinos_validos(evaluacion: dict, grupal: bool) -> set:
-    if grupal:
-        return {grupo['id']
-                for grupo in db.listar_grupos_de_evaluaciones([evaluacion['id']])}
+def _corrector_de(entrada: dict, corrector_caller):
+    """El corrector efectivo: el del payload (None = desasignar) o el autenticado."""
+    if 'corrector_id' not in entrada:
+        return corrector_caller
+    corrector = entrada['corrector_id']
+    if corrector is None:
+        return None
+    docente = db.obtener_docente_por_id(corrector) if isinstance(corrector, int) else None
+    if not docente or docente.get('activo') is False:
+        raise _nota_invalida(
+            'Corrector inválido',
+            f'El corrector_id {corrector} no existe o no es un docente activo.')
+    return corrector
 
-    return {inscripcion['estudiante_id']
-            for inscripcion in db.inscriptos_cursando(evaluacion['cursada_id'])}
+
+def _destinos_validos(evaluacion: dict, grupal: bool) -> dict:
+    """
+    Destinos que acepta la evaluación. Individual: los inscriptos cursando.
+    Grupal: sus equipos (nota del equipo) y los integrantes cursando (nota propia).
+    """
+    cursando = {inscripcion['estudiante_id']
+                for inscripcion in db.inscriptos_cursando(evaluacion['cursada_id'])}
+
+    if not grupal:
+        return {'estudiante': cursando, 'grupo': set()}
+
+    grupos = db.listar_grupos_de_evaluaciones([evaluacion['id']])
+    integrantes = {miembro['estudiante_id']
+                   for miembro in db.miembros_de_grupos([grupo['id'] for grupo in grupos])}
+
+    return {
+        'grupo': {grupo['id'] for grupo in grupos},
+        'estudiante': integrantes & cursando,
+    }
 
 
-def _destino_id(entrada: dict, clave: str, validos: set) -> int:
-    destino_id = entrada.get(clave) if isinstance(entrada, dict) else None
+def _destino_de(entrada: dict, validos: dict, grupal: bool) -> tuple:
+    """(tipo, destino_id) — en grupal, `grupo_id` tiene prioridad sobre `estudiante_id`."""
+    entrada = entrada if isinstance(entrada, dict) else {}
+    grupo_id = entrada.get('grupo_id')
 
-    if not isinstance(destino_id, int) or destino_id not in validos:
+    if grupo_id is not None:
+        if not isinstance(grupo_id, int) or grupo_id not in validos['grupo']:
+            raise _nota_invalida(
+                'Destino inválido',
+                f'El grupo_id {grupo_id} no existe o no corresponde a esta evaluación.')
+
+        return 'grupo', grupo_id
+
+    estudiante_id = entrada.get('estudiante_id')
+
+    if not isinstance(estudiante_id, int) or estudiante_id not in validos['estudiante']:
         raise _nota_invalida(
             'Destino inválido',
-            f'El {clave} {destino_id} no existe o no corresponde a esta evaluación.')
+            f'El estudiante_id {estudiante_id} no existe o no corresponde a esta evaluación.')
 
-    return destino_id
+    return 'estudiante', estudiante_id
 
 
-def _datos_calificacion(entrada: dict, criterio: str, posicion: int) -> dict:
-    """Valida nota/estado según el criterio de la evaluación."""
+def _datos_calificacion(entrada: dict, criterio: str, posicion: int) -> dict | None:
+    """Valida nota/estado según el criterio de la evaluación.
+    None cuando la entrada no trae nota ni estado (sólo asigna corrector)."""
+    entrada = entrada if isinstance(entrada, dict) else {}
     datos = {'observaciones': (entrada.get('observaciones') or '').strip() or None}
+
+    if 'nota' not in entrada and 'estado' not in entrada:
+        return None
 
     if criterio == CRITERIO_NOTA:
         nota = entrada.get('nota')
@@ -494,3 +576,62 @@ def _nota_invalida(message: str, description: str) -> ValueError:
         message=message,
         description=description,
     ), 400)
+
+
+def _detalle_entrada(tipo: str, destino_id: int, datos, corrector) -> dict:
+    entrada = {'tipo': tipo, 'id': destino_id, 'corrector_id': corrector}
+
+    if datos:
+        entrada.update({campo: datos[campo]
+                        for campo in ('nota', 'estado', 'observaciones') if campo in datos})
+
+    return entrada
+
+
+def _descripcion_carga(entradas: list, instancia: dict, evaluacion: dict) -> str:
+    """Descripción auditada: con una sola entrada nombra destino, valor y corrector."""
+    base = (f'Cargó {len(entradas)} notas en "{instancia.get("nombre")}" '
+            f'de "{evaluacion.get("nombre")}"')
+
+    if len(entradas) != 1:
+        return base
+
+    try:
+        tipo, destino_id, datos, corrector = entradas[0]
+        destino = _nombre_destino(tipo, destino_id)
+        donde = f'en "{instancia.get("nombre")}" de "{evaluacion.get("nombre")}"'
+
+        if datos is None:
+            if corrector is None:
+                return f'Quitó el corrector de {destino} {donde}'
+            docente = db.obtener_docente_por_id(corrector) or {}
+            nombre = _nombre_persona(docente, f'el docente #{corrector}')
+
+            return f'Asignó a {nombre} como corrector de {destino} {donde}'
+
+        if datos.get('nota') is not None:
+            valor = f'la nota {datos["nota"]}'
+        else:
+            valor = f'"{ETIQUETAS_ESTADO.get(datos.get("estado"), datos.get("estado"))}"'
+
+        return f'Cargó {valor} de {destino} {donde}'
+    except Exception:
+        return base
+
+
+def _nombre_destino(tipo: str, destino_id: int) -> str:
+    if tipo == 'grupo':
+        grupo = db.obtener_grupo(destino_id) or {}
+        nombre = grupo.get('nombre') or ''
+
+        return f'el equipo "{nombre}"' if nombre else f'el equipo #{destino_id}'
+
+    return _nombre_persona(db.obtener_estudiante_por_id(destino_id),
+                           f'el estudiante #{destino_id}')
+
+
+def _nombre_persona(persona: dict, fallback: str) -> str:
+    partes = [(persona or {}).get('apellido') or '', (persona or {}).get('nombre') or '']
+    nombre = ', '.join(parte for parte in partes if parte)
+
+    return f'"{nombre}"' if nombre else fallback

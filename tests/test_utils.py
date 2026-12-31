@@ -1,6 +1,7 @@
 import pytest
 
 from gradebook_api.utils import (
+    apellido_corto,
     validar_entero,
     validar_minimo,
     validar_maximo,
@@ -134,3 +135,21 @@ def test_validar_params_paginacion_offset_invalido():
         validar_params_paginacion({'_offset': 'x'})
 
     assert _codigos(excepcion) == ['invalid._offset.format']
+
+
+# --- apellido_corto ---
+
+@pytest.mark.parametrize('apellido, esperado', [
+    ('Galluccio Antunez', 'Galluccio'),
+    ('Gomez', 'Gomez'),
+    ('Lo Iacono', 'Lo Iacono'),
+    ('Di Matteo', 'Di Matteo'),
+    ('De la Fuente', 'De la Fuente'),
+    ('Van der Berg', 'Van der Berg'),
+    ('San Martin', 'San Martin'),
+    ('De', 'De'),
+    ('', ''),
+    (None, ''),
+])
+def test_apellido_corto(apellido, esperado):
+    assert apellido_corto(apellido) == esperado

@@ -178,12 +178,20 @@ def test_cargar_individual_upsert_y_audita(monkeypatch, espiar_registro):
     monkeypatch.setattr(db, 'notas_de_instancia', lambda instancia_id: [])
     monkeypatch.setattr(db, 'upsert_nota',
                         lambda iid, eid, cid, datos: upserts.append((eid, cid, datos)))
+    monkeypatch.setattr(db, 'obtener_estudiante_por_id', lambda estudiante_id: {
+        'id': estudiante_id, 'nombre': 'Ana', 'apellido': 'Gomez',
+    })
 
     resultado = cargar(3, {'notas': [{'estudiante_id': 4, 'nota': 7,
                                     'observaciones': 'Ok'}]}, corrector_id=2)
 
     assert upserts == [(4, 2, {'nota': 7, 'estado': None, 'observaciones': 'Ok'})]
-    assert '1 notas' in espiar_registro[0][0][1]
+    descripcion = espiar_registro[0][0][1]
+    assert 'la nota 7' in descripcion and '"Gomez, Ana"' in descripcion
+    assert espiar_registro[0][1]['detalle']['entradas'] == [
+        {'tipo': 'estudiante', 'id': 4, 'corrector_id': 2,
+         'nota': 7, 'estado': None, 'observaciones': 'Ok'},
+    ]
     assert 'items' in resultado
 
 
@@ -194,6 +202,7 @@ def test_cargar_grupal_valida_estado_y_grupo(monkeypatch):
         {'id': 9, 'evaluacion_id': 8, 'numero': 1, 'nombre': 'Halcones'},
     ])
     monkeypatch.setattr(db, 'miembros_de_grupos', lambda ids: [])
+    monkeypatch.setattr(db, 'inscriptos_cursando', lambda cursada_id: [])
     monkeypatch.setattr(db, 'notas_grupo_de_instancia', lambda instancia_id: [])
     monkeypatch.setattr(db, 'upsert_nota_grupo',
                         lambda iid, gid, cid, datos: upserts.append((gid, datos)))
@@ -207,6 +216,103 @@ def test_cargar_grupal_valida_estado_y_grupo(monkeypatch):
 
     with pytest.raises(ValueError):
         cargar(3, {'notas': [{'grupo_id': 9, 'estado': 'regular'}]}, corrector_id=2)
+
+
+def test_cargar_grupal_acepta_nota_por_integrante(monkeypatch, espiar_registro):
+    """En una grupal, `estudiante_id` carga la nota propia del integrante."""
+    individuales, grupales = [], []
+    _mock_instancia(monkeypatch, EVAL_GRUPAL)
+    monkeypatch.setattr(db, 'listar_grupos_de_evaluaciones', lambda ids: [
+        {'id': 9, 'evaluacion_id': 8, 'numero': 1, 'nombre': 'Halcones'},
+    ])
+    monkeypatch.setattr(db, 'miembros_de_grupos', lambda ids: [
+        {'grupo_id': 9, 'estudiante_id': 4, 'estudiantes': {'id': 4}},
+        {'grupo_id': 9, 'estudiante_id': 5, 'estudiantes': {'id': 5}},
+    ])
+    monkeypatch.setattr(db, 'inscriptos_cursando', lambda cursada_id: [
+        {'estudiante_id': 4, 'estudiantes': {}},
+        {'estudiante_id': 7, 'estudiantes': {}},
+    ])
+    monkeypatch.setattr(db, 'upsert_nota',
+                        lambda iid, eid, cid, datos: individuales.append((eid, datos)))
+    monkeypatch.setattr(db, 'upsert_nota_grupo',
+                        lambda iid, gid, cid, datos: grupales.append(gid))
+    monkeypatch.setattr(db, 'notas_grupo_de_instancia', lambda instancia_id: [])
+
+    cargar(3, {'notas': [
+        {'estudiante_id': 4, 'estado': 'aprobado'},
+        {'grupo_id': 9, 'estado': 'aprobado'},
+    ]}, corrector_id=2)
+
+    assert individuales == [(4, {'nota': None, 'estado': 'aprobado', 'observaciones': None})]
+    assert grupales == [9]
+
+    # 7 cursa pero no integra el equipo; 5 integra pero no está cursando.
+    for estudiante_id in (7, 5):
+        with pytest.raises(ValueError):
+            cargar(3, {'notas': [{'estudiante_id': estudiante_id, 'estado': 'aprobado'}]},
+                   corrector_id=2)
+
+
+def test_cargar_solo_corrector_no_pisa_la_nota(monkeypatch, espiar_registro):
+    """{estudiante_id, corrector_id} sin nota/estado: UPDATE parcial del corrector."""
+    asignaciones = []
+    _mock_instancia(monkeypatch, EVAL)
+    monkeypatch.setattr(db, 'inscriptos_cursando', lambda cursada_id: [
+        {'estudiante_id': 4, 'estudiantes': {}},
+    ])
+    monkeypatch.setattr(db, 'obtener_docente_por_id', lambda docente_id: {
+        'id': docente_id, 'activo': True, 'nombre': 'Ana', 'apellido': 'Gomez',
+    } if docente_id == 9 else {})
+    monkeypatch.setattr(db, 'obtener_estudiante_por_id', lambda estudiante_id: {
+        'id': estudiante_id, 'nombre': 'Luz', 'apellido': 'Perez',
+    })
+    monkeypatch.setattr(db, 'asignar_corrector_nota',
+                        lambda iid, eid, cid: asignaciones.append((iid, eid, cid)))
+    monkeypatch.setattr(db, 'notas_de_instancia', lambda instancia_id: [])
+
+    cargar(3, {'notas': [{'estudiante_id': 4, 'corrector_id': 9}]}, corrector_id=2)
+
+    assert asignaciones == [(3, 4, 9)]
+    descripcion = espiar_registro[0][0][1]
+    assert 'como corrector de "Perez, Luz"' in descripcion
+    assert '"Gomez, Ana"' in descripcion
+
+    # corrector inexistente → 400; entrada vacía (sin nota/estado/corrector) → 400
+    with pytest.raises(ValueError):
+        cargar(3, {'notas': [{'estudiante_id': 4, 'corrector_id': 99}]}, corrector_id=2)
+    with pytest.raises(ValueError):
+        cargar(3, {'notas': [{'estudiante_id': 4}]}, corrector_id=2)
+
+
+def test_cargar_nota_con_corrector_explicito(monkeypatch, espiar_registro):
+    """corrector_id en la entrada pisa al docente autenticado."""
+    upserts = []
+    _mock_instancia(monkeypatch, EVAL)
+    monkeypatch.setattr(db, 'inscriptos_cursando', lambda cursada_id: [
+        {'estudiante_id': 4, 'estudiantes': {}},
+    ])
+    monkeypatch.setattr(db, 'obtener_docente_por_id', lambda docente_id: {
+        'id': docente_id, 'activo': True,
+    })
+    monkeypatch.setattr(db, 'notas_de_instancia', lambda instancia_id: [])
+    monkeypatch.setattr(db, 'upsert_nota',
+                        lambda iid, eid, cid, datos: upserts.append(cid))
+
+    cargar(3, {'notas': [{'estudiante_id': 4, 'nota': 7, 'corrector_id': 9}]}, corrector_id=2)
+
+    assert upserts == [9]
+
+
+def test_cargar_instancia_cerrada_409(monkeypatch):
+    _mock_instancia(monkeypatch, EVAL)
+    monkeypatch.setattr(db, 'obtener_instancia',
+                        lambda instancia_id: {**INSTANCIA_FILA, 'estado': 'cerrada'})
+
+    with pytest.raises(ValueError) as error:
+        cargar(3, {'notas': [{'estudiante_id': 4, 'nota': 7}]}, corrector_id=2)
+
+    assert error.value.args[1] == 409
 
 
 def test_cargar_valida_nota_del_criterio(monkeypatch):
@@ -350,12 +456,19 @@ def test_calificaciones_grupal_muestra_nota_individual(monkeypatch):
 def test_mis_calificaciones_elige_la_cursada_vigente(monkeypatch):
     from gradebook_api.services import notas as service
 
+    from datetime import date, timedelta
+
+    hoy = date.today()
     monkeypatch.setattr(db, 'inscripciones_cursando_de', lambda estudiante_id: [
         {'cursada_id': 1}, {'cursada_id': 6},
     ])
     cursadas = {
-        1: {'id': 1, 'anio': 2026, 'cuatrimestre': 2, 'fecha_inicio': '2026-08-01', 'fecha_fin': '2026-12-20'},
-        6: {'id': 6, 'anio': 2027, 'cuatrimestre': 2, 'fecha_inicio': '2027-08-01', 'fecha_fin': '2027-12-20'},
+        1: {'id': 1, 'anio': hoy.year, 'cuatrimestre': 2,
+            'fecha_inicio': (hoy - timedelta(days=30)).isoformat(),
+            'fecha_fin': (hoy + timedelta(days=30)).isoformat()},
+        6: {'id': 6, 'anio': hoy.year + 1, 'cuatrimestre': 2,
+            'fecha_inicio': (hoy + timedelta(days=200)).isoformat(),
+            'fecha_fin': (hoy + timedelta(days=300)).isoformat()},
     }
     monkeypatch.setattr(db, 'obtener_cursada_por_id', lambda cursada_id: cursadas[cursada_id])
     capturado = {}
